@@ -1,0 +1,21 @@
+{
+  "name": "Au chaud - Gestion Cave",
+  "short_name": "Gestion Cave",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#fff9fb",
+  "theme_color": "#8c001e",
+  "description": "Application simple pour gérer les produits, entrées, ventes et stock de la cave Au chaud.",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

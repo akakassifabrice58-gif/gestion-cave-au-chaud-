@@ -1,0 +1,114 @@
+const KEY = "auchaud_cave_v1";
+const fcfa = n => (Number(n)||0).toLocaleString('fr-FR') + " FCFA";
+const today = () => new Date().toISOString().slice(0,10);
+const monthKey = d => (d || today()).slice(0,7);
+let deferredInstallPrompt = null;
+
+const defaultState = () => ({
+  products: (window.DEFAULT_PRODUCTS || []).map((name, idx) => ({ id: crypto.randomUUID(), name, cost:0, sale:0, start:0, threshold:5, order: idx+1 })),
+  moves: []
+});
+function load(){ try{ return JSON.parse(localStorage.getItem(KEY)) || defaultState(); }catch(e){ return defaultState(); }}
+function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
+let state = load();
+
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
+function productById(id){ return state.products.find(p=>p.id===id); }
+function qtyImpact(m){
+  if(m.type==='entree' || m.type==='ajustement_plus') return Number(m.qty)||0;
+  if(m.type==='vente' || m.type==='perte' || m.type==='ajustement_moins') return -(Number(m.qty)||0);
+  return 0;
+}
+function currentStock(product){
+  return (Number(product.start)||0) + state.moves.filter(m=>m.productId===product.id).reduce((s,m)=>s+qtyImpact(m),0);
+}
+function revenue(m){ return m.type==='vente' ? (Number(m.qty)||0)*(Number(m.price)||0) : 0; }
+function margin(m){
+  if(m.type!=='vente') return 0;
+  const p = productById(m.productId); const cost = p ? Number(p.cost)||0 : 0;
+  return (Number(m.qty)||0) * ((Number(m.price)||0) - cost);
+}
+function typeLabel(t){ return {vente:'Vente',entree:'Entrée',perte:'Perte / casse',ajustement_plus:'Ajustement +',ajustement_moins:'Ajustement -'}[t] || t; }
+
+function setScreen(id){ document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id)); document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.screen===id)); if(id==='movement') populateProductSelect(); render(); }
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>setScreen(b.dataset.screen)));
+document.getElementById('quickSaleBtn').addEventListener('click',()=>setScreen('movement'));
+
+document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+document.getElementById('moveDate').value = today();
+
+function populateProductSelect(){
+  const sel=document.getElementById('moveProduct');
+  sel.innerHTML = state.products.sort((a,b)=>a.order-b.order || a.name.localeCompare(b.name)).map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+}
+
+document.getElementById('moveProduct').addEventListener('change',()=>{
+  const p=productById(document.getElementById('moveProduct').value); if(p) document.getElementById('movePrice').placeholder = `Auto: ${fcfa(p.sale)}`;
+});
+
+document.getElementById('movementForm').addEventListener('submit', e=>{
+  e.preventDefault(); const p=productById(moveProduct.value); if(!p) return;
+  const qty=Number(moveQty.value); if(!qty || qty<0) return toast('Quantité invalide');
+  const price = moveType.value==='vente' ? (Number(movePrice.value)||Number(p.sale)||0) : 0;
+  const move={id:crypto.randomUUID(), date:moveDate.value || today(), productId:p.id, type:moveType.value, qty, price, note:moveNote.value.trim(), createdAt:new Date().toISOString()};
+  state.moves.unshift(move); save(); e.target.reset(); moveDate.value=today(); populateProductSelect(); render(); toast('Opération enregistrée');
+});
+
+const productForm = document.getElementById('productForm');
+document.getElementById('addProductBtn').addEventListener('click',()=>{ productForm.reset(); productId.value=''; productThreshold.value=5; productForm.classList.remove('hidden'); productName.focus(); });
+document.getElementById('cancelProductBtn').addEventListener('click',()=>productForm.classList.add('hidden'));
+productForm.addEventListener('submit', e=>{
+  e.preventDefault(); const id=productId.value; const data={name:productName.value.trim().toUpperCase(), cost:Number(productCost.value)||0, sale:Number(productSale.value)||0, start:Number(productStart.value)||0, threshold:Number(productThreshold.value)||0};
+  if(!data.name) return toast('Nom produit obligatoire');
+  if(id){ const p=productById(id); Object.assign(p,data); }
+  else state.products.push({id:crypto.randomUUID(), ...data, order:state.products.length+1});
+  save(); productForm.classList.add('hidden'); render(); populateProductSelect(); toast('Produit sauvegardé');
+});
+
+function editProduct(id){ const p=productById(id); if(!p) return; productId.value=p.id; productName.value=p.name; productCost.value=p.cost; productSale.value=p.sale; productStart.value=p.start; productThreshold.value=p.threshold; productForm.classList.remove('hidden'); productName.focus(); }
+function deleteProduct(id){ const p=productById(id); if(!p) return; if(!confirm(`Supprimer ${p.name} ? Les opérations liées seront aussi supprimées.`)) return; state.products=state.products.filter(x=>x.id!==id); state.moves=state.moves.filter(m=>m.productId!==id); save(); render(); toast('Produit supprimé'); }
+function deleteMove(id){ if(!confirm('Supprimer cette opération ?')) return; state.moves=state.moves.filter(m=>m.id!==id); save(); render(); toast('Opération supprimée'); }
+window.editProduct=editProduct; window.deleteProduct=deleteProduct; window.deleteMove=deleteMove;
+
+function renderDashboard(){
+  const t=today(), mkey=monthKey();
+  const todays=state.moves.filter(m=>m.date===t), month=state.moves.filter(m=>monthKey(m.date)===mkey);
+  kpiTodayRevenue.textContent=fcfa(todays.reduce((s,m)=>s+revenue(m),0));
+  kpiMonthRevenue.textContent=fcfa(month.reduce((s,m)=>s+revenue(m),0));
+  kpiMonthMargin.textContent=fcfa(month.reduce((s,m)=>s+margin(m),0));
+  kpiSoldQty.textContent=month.filter(m=>m.type==='vente').reduce((s,m)=>s+Number(m.qty||0),0).toLocaleString('fr-FR');
+  const lows=state.products.map(p=>({p,stock:currentStock(p)})).filter(x=>x.stock<=Number(x.p.threshold||0));
+  alertCount.textContent=lows.length;
+  alerts.innerHTML = lows.length ? lows.map(x=>`<div class="item alert"><div class="item-title"><span>${x.p.name}</span><span class="low">${x.stock}</span></div><div class="muted">Seuil d’alerte : ${x.p.threshold}</div></div>`).join('') : '<div class="item"><b>Aucune alerte</b><div class="muted">Les stocks sont au-dessus des seuils.</div></div>';
+  recentMovements.innerHTML = state.moves.slice(0,5).map(m=>moveItemHTML(m)).join('') || '<div class="item muted">Aucune opération enregistrée.</div>';
+}
+function renderProducts(){
+  const rows=state.products.sort((a,b)=>a.order-b.order || a.name.localeCompare(b.name)).map(p=>`<tr><td>${p.name}</td><td>${fcfa(p.cost)}</td><td>${fcfa(p.sale)}</td><td>${p.start}</td><td>${currentStock(p)}</td><td>${p.threshold}</td><td><div class="row-actions"><button class="mini ghost" onclick="editProduct('${p.id}')">Modifier</button><button class="mini ghost danger" onclick="deleteProduct('${p.id}')">Suppr.</button></div></td></tr>`).join('');
+  productsTable.innerHTML=`<thead><tr><th>Produit</th><th>Prix achat</th><th>Prix vente</th><th>Stock début</th><th>Stock actuel</th><th>Seuil</th><th>Action</th></tr></thead><tbody>${rows}</tbody>`;
+}
+function renderStock(){
+  const q=(stockSearch.value||'').toLowerCase();
+  const rows=state.products.filter(p=>p.name.toLowerCase().includes(q)).map(p=>{
+    const moves=state.moves.filter(m=>m.productId===p.id); const entree=moves.filter(m=>m.type==='entree'||m.type==='ajustement_plus').reduce((s,m)=>s+Number(m.qty||0),0); const sorties=moves.filter(m=>m.type==='vente'||m.type==='perte'||m.type==='ajustement_moins').reduce((s,m)=>s+Number(m.qty||0),0); const stock=currentStock(p); const cls=stock<=Number(p.threshold||0)?'negative':'positive';
+    return `<tr><td>${p.name}</td><td>${p.start}</td><td>${entree}</td><td>${sorties}</td><td class="${cls}">${stock}</td><td>${fcfa(stock*(Number(p.cost)||0))}</td><td>${p.threshold}</td></tr>`;
+  }).join('');
+  stockTable.innerHTML=`<thead><tr><th>Produit</th><th>Début</th><th>Entrées</th><th>Sorties</th><th>Stock</th><th>Valeur achat</th><th>Seuil</th></tr></thead><tbody>${rows}</tbody>`;
+}
+function moveItemHTML(m){ const p=productById(m.productId); return `<div class="item"><div class="item-title"><span>${p?p.name:'Produit supprimé'} • ${typeLabel(m.type)}</span><span>${m.qty}</span></div><div class="muted">${m.date} ${m.type==='vente' ? ' • Recette : '+fcfa(revenue(m))+' • Marge : '+fcfa(margin(m)) : ''}</div>${m.note?`<div class="muted">${m.note}</div>`:''}<button class="mini ghost danger" onclick="deleteMove('${m.id}')">Supprimer</button></div>`; }
+function renderHistory(){ const q=(historySearch.value||'').toLowerCase(); historyList.innerHTML = state.moves.filter(m=>{const p=productById(m.productId); return !q || (p&&p.name.toLowerCase().includes(q)) || m.type.includes(q) || (m.note||'').toLowerCase().includes(q) || m.date.includes(q);}).map(moveItemHTML).join('') || '<div class="item muted">Aucune opération.</div>'; }
+function render(){ renderDashboard(); renderProducts(); renderStock(); renderHistory(); }
+
+stockSearch.addEventListener('input',renderStock); historySearch.addEventListener('input',renderHistory);
+function csvEscape(v){ return `"${String(v??'').replaceAll('"','""')}"`; }
+function download(name, content, type='text/plain'){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([content],{type})); a.download=name; a.click(); URL.revokeObjectURL(a.href); }
+function exportStock(){ const head=['Produit','Stock début','Entrées','Sorties','Stock actuel','Prix achat','Valeur stock','Seuil']; const rows=state.products.map(p=>{const moves=state.moves.filter(m=>m.productId===p.id); const entree=moves.filter(m=>m.type==='entree'||m.type==='ajustement_plus').reduce((s,m)=>s+Number(m.qty||0),0); const sorties=moves.filter(m=>m.type==='vente'||m.type==='perte'||m.type==='ajustement_moins').reduce((s,m)=>s+Number(m.qty||0),0); const stock=currentStock(p); return [p.name,p.start,entree,sorties,stock,p.cost,stock*p.cost,p.threshold];}); download(`stock-au-chaud-${today()}.csv`, [head,...rows].map(r=>r.map(csvEscape).join(';')).join('\n'), 'text/csv;charset=utf-8'); }
+function exportHistory(){ const head=['Date','Produit','Type','Quantité','Prix vente','Recette','Marge','Observation']; const rows=state.moves.map(m=>{const p=productById(m.productId); return [m.date,p?p.name:'',typeLabel(m.type),m.qty,m.price,revenue(m),margin(m),m.note];}); download(`journal-au-chaud-${today()}.csv`, [head,...rows].map(r=>r.map(csvEscape).join(';')).join('\n'), 'text/csv;charset=utf-8'); }
+exportStockBtn.addEventListener('click',exportStock); exportHistoryBtn.addEventListener('click',exportHistory);
+backupBtn.addEventListener('click',()=>download(`sauvegarde-au-chaud-${today()}.json`, JSON.stringify(state,null,2), 'application/json'));
+restoreFile.addEventListener('change', async e=>{ const file=e.target.files[0]; if(!file) return; const data=JSON.parse(await file.text()); if(!data.products || !data.moves) return toast('Fichier invalide'); state=data; save(); render(); toast('Sauvegarde restaurée'); });
+resetDemoBtn.addEventListener('click',()=>{ if(confirm('Réinitialiser toutes les données ?')){ state=defaultState(); save(); populateProductSelect(); render(); toast('Données réinitialisées'); }});
+
+window.addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); deferredInstallPrompt=e; installBtn.classList.remove('hidden'); });
+installBtn.addEventListener('click', async()=>{ if(!deferredInstallPrompt) return; deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice; installBtn.classList.add('hidden'); });
+if('serviceWorker' in navigator){ window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{})); }
+populateProductSelect(); render();
